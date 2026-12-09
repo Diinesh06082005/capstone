@@ -2,7 +2,7 @@
 
 ### AI-Powered Early Warning and Landslide Risk Monitoring System for North-Eastern India
 
-TerraGuard-Landslide is an AI/ML-based landslide risk monitoring prototype designed to assess potential landslide threats by combining visual analysis with environmental parameters. The system aims to provide an integrated approach to identifying landslide-prone conditions and estimating potential risk levels.
+TerraGuard-Landslide is an AI/ML-based landslide risk monitoring prototype designed to assess potential landslide threats by combining visual analysis with environmental parameters. It uses a tri-modal approach to identify potential landslide conditions and estimate associated risk levels.
 
 ---
 
@@ -10,13 +10,13 @@ TerraGuard-Landslide is an AI/ML-based landslide risk monitoring prototype desig
 
 Landslides are a recurring natural hazard in the North-Eastern region of India, where geographical terrain, rainfall, soil conditions, and other environmental factors contribute to slope instability.
 
-TerraGuard aims to address this challenge through a multi-modal risk assessment approach that combines:
+TerraGuard addresses this challenge through a multi-modal risk assessment approach combining:
 
 - **Visual Risk Assessment:** Analyzes terrain imagery to identify visual indicators associated with landslides.
 - **Environmental Risk Assessment:** Uses environmental parameters such as rainfall, slope, and soil saturation to estimate landslide probability.
 - **Risk Fusion:** Combines visual and environmental predictions into a unified risk score.
 
-The objective is to develop an intelligent monitoring system that can support early identification of potentially hazardous conditions.
+The objective is to develop an intelligent monitoring system that can support the early identification of potentially hazardous conditions.
 
 ## 🎯 Key Features
 
@@ -24,29 +24,48 @@ The objective is to develop an intelligent monitoring system that can support ea
 - Environmental parameter-based risk prediction.
 - Rainfall, slope, and soil saturation analysis.
 - Fusion of visual and tabular model predictions.
-- Integrated landslide risk estimation.
+- Autoencoder-based spatial anomaly heatmap.
+- Gradient-based feature attribution for environmental inputs.
 - Live feedback logging and replay-buffer support.
+- Continual learning through ground-truth feedback.
+- Environmental risk assessment without requiring an image.
 
 ## 🧠 System Architecture
 
-TerraGuard follows a multi-stage risk assessment pipeline.
+TerraGuard follows a multi-stage risk assessment pipeline powered by three machine learning models.
 
-### 1. Visual Risk Assessment
-Analyzes input terrain images using a computer vision model to estimate visual landslide risk.
+### 1. Visual Risk Assessment — CNN
 
-### 2. Environmental Risk Assessment
+**Model:** MobileNetV2  
+**File:** `cnn_model.keras`
+
+Analyzes input terrain imagery and classifies it as either landslide or non-landslide.
+
+### 2. Spatial Anomaly Detection — Autoencoder
+
+**Model:** Convolutional Autoencoder  
+**File:** `autoencoder_model.keras`
+
+Reconstructs the input terrain image. Reconstruction errors are used to generate an anomaly heatmap highlighting potentially unusual regions.
+
+### 3. Environmental Risk Assessment — Tabular Neural Network
+
+**Model:** Tabular Neural Network  
+**File:** `tabular_model.keras`
+
 Processes environmental parameters, including:
 
 | Parameter | Description |
 |---|---|
-| Rainfall | Rainfall measurements associated with the location |
+| Rainfall | Rainfall measurements over 24 hours |
 | Slope | Terrain steepness |
 | Soil Saturation | Estimated soil moisture saturation |
 
-The environmental model estimates the probability of landslide occurrence based on these inputs.
+The environmental model estimates landslide probability based on these inputs.
 
-### 3. Risk Assessment and Fusion
-The system combines the outputs of the visual and environmental assessment components.
+### 4. Risk Assessment and Fusion
+
+The system combines the outputs of visual and environmental assessment components.
 
 Key variables include:
 
@@ -54,15 +73,19 @@ Key variables include:
 - `tab_prob` – Tabular model probability.
 - `fused_risk` – Combined risk estimate.
 
-This provides a unified representation of the assessed landslide risk.
+The visual score incorporates CNN classification and autoencoder anomaly information. It is then fused with the tabular prediction to produce an overall risk level:
+
+- **Low**
+- **Moderate-High**
+- **High**
 
 ## 🛠️ Technology Stack
 
 - **Programming Language:** Python
 - **Machine Learning:** TensorFlow / Keras
-- **Computer Vision:** Image-based classification
+- **Computer Vision:** MobileNetV2, Convolutional Autoencoder
 - **Data Processing:** NumPy, Pandas
-- **Backend:** Python application
+- **Application Framework:** Streamlit
 - **Model Storage:** Keras (`.keras`)
 
 ## 📂 Repository Structure
@@ -71,8 +94,11 @@ This provides a unified representation of the assessed landslide risk.
 TerraGuard-Landslide/
 │
 ├── app.py
+├── cnn_model.keras
+├── autoencoder_model.keras
 ├── tabular_model.keras
 ├── requirements.txt
+│
 ├── demo_test_samples/
 │   ├── BigSur1_May20SlideDES.jpg
 │   ├── images.jpg
@@ -90,7 +116,7 @@ TerraGuard-Landslide/
 ### 1. Clone the repository
 
 ```bash
-git clone <YOUR_GITHUB_REPOSITORY_URL>
+git clone https://github.com/Rajnarayanan28/TerraGuard-Landslide.git
 cd TerraGuard-Landslide
 ```
 
@@ -115,10 +141,10 @@ pip install -r requirements.txt
 ### 4. Run the application
 
 ```bash
-python app.py
+streamlit run app.py
 ```
 
-*Note: The application startup instructions and required model assets should be verified against the current implementation.*
+The application will be available locally through the Streamlit URL displayed in your terminal.
 
 ## 🗺️ Target Region
 
@@ -137,7 +163,8 @@ The project focuses on the North-Eastern region of India, an area where landslid
 
 TerraGuard-Landslide is an experimental academic project. Its predictions are intended for research and demonstration purposes and should not be considered official disaster warnings or a replacement for professional geological assessments.
 
-## 👨‍💻 Project
+## 👨‍💻 Contributor
 
-**TerraGuard-Landslide**  
-AI-powered landslide risk assessment and monitoring for North-Eastern India.
+**[Rajnarayanan28](https://github.com/Rajnarayanan28)**
+
+Streamlit application, base model integration, and continual-learning pipeline.

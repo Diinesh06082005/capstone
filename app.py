@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 from PIL import Image
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_DIR = os.path.abspath(os.path.join(APP_DIR, ".."))
+PROJECT_DIR = APP_DIR
 
 st.set_page_config(page_title="Tri-Modal Landslide Risk & Explainability System", page_icon="⛰️", layout="wide")
 
