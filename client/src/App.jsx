@@ -12,14 +12,18 @@ import {
   Database,
   Download,
   Droplets,
+  HeartHandshake,
   Image as ImageIcon,
   Layers,
   Mountain,
+  Radio,
   RefreshCw,
+  Shield,
   ShieldAlert,
   Sliders,
   Sparkles,
   Upload,
+  Users,
   X,
 } from "lucide-react";
 import RiskGauge from "./components/RiskGauge.jsx";
@@ -27,8 +31,42 @@ import VisualDiagnostics from "./components/VisualDiagnostics.jsx";
 import FeatureAttribution from "./components/FeatureAttribution.jsx";
 import ModelArchitectureView from "./components/ModelArchitectureView.jsx";
 import BatchSweepPanel from "./components/BatchSweepPanel.jsx";
+import OperationsBoard from "./components/OperationsBoard.jsx";
+import PeoplePortal from "./components/PeoplePortal.jsx";
+
+const ROLE_META = {
+  admin: {
+    id: "admin",
+    label: "Admin",
+    fullName: "Command Admin",
+    icon: Shield,
+    badgeClass: "badge-cyan",
+    subtitle: "Full ML continual learning, Keras inspector, alert broadcast & rescue triage",
+    defaultTab: "dashboard",
+  },
+  ngo_rescue: {
+    id: "ngo_rescue",
+    label: "NGO / Rescue",
+    fullName: "NGOs & Rescue Team",
+    icon: HeartHandshake,
+    badgeClass: "badge-amber",
+    subtitle: "Field dispatch, SOS incident response, relief camp logistics & terrain assessment",
+    defaultTab: "operations",
+  },
+  people: {
+    id: "people",
+    label: "People",
+    fullName: "People / Citizens",
+    icon: Users,
+    badgeClass: "badge-emerald",
+    subtitle: "Community safety status, active warnings, shelter finder & emergency SOS reporting",
+    defaultTab: "people",
+  },
+};
 
 export default function App() {
+  const [role, setRole] = useState("admin");
+  const [authToken, setAuthToken] = useState(null);
   const [activeTab, setActiveTab] = useState("dashboard");
   const [mobileControlsOpen, setMobileControlsOpen] = useState(true);
 
@@ -39,6 +77,11 @@ export default function App() {
   const [presets, setPresets] = useState([]);
   const [feedbackHistory, setFeedbackHistory] = useState([]);
 
+  // Role-based operations state
+  const [alerts, setAlerts] = useState([]);
+  const [incidents, setIncidents] = useState([]);
+  const [resources, setResources] = useState([]);
+
   // Telemetry inputs
   const [selectedPreset, setSelectedPreset] = useState("custom");
   const [rainMm, setRainMm] = useState(110);
@@ -46,7 +89,7 @@ export default function App() {
   const [satPct, setSatPct] = useState(65);
   const [overlayAlpha, setOverlayAlpha] = useState(0.45);
 
-  // Image input state (either built-in sample or uploaded file)
+  // Image input state
   const [selectedSample, setSelectedSample] = useState(null);
   const [uploadedFile, setUploadedFile] = useState(null);
   const [uploadedPreview, setUploadedPreview] = useState(null);
@@ -58,17 +101,59 @@ export default function App() {
   const [predicting, setPredicting] = useState(false);
   const [predictError, setPredictError] = useState(null);
 
-  // Continual learning state
+  // Continual learning state (Admin only)
   const [verifiedLabel, setVerifiedLabel] = useState(0);
   const [retraining, setRetraining] = useState(false);
   const [retrainResult, setRetrainResult] = useState(null);
   const [retrainError, setRetrainError] = useState(null);
 
+  const authHeaders = useCallback(
+    (extra = {}) => ({
+      ...extra,
+      "X-User-Role": role,
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+    }),
+    [role, authToken]
+  );
+
+  const loginRole = useCallback(async (targetRole) => {
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: targetRole }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setAuthToken(data.token);
+      }
+    } catch {
+      // Fallback to X-User-Role header
+    }
+    setRole(targetRole);
+    setActiveTab(ROLE_META[targetRole].defaultTab);
+  }, []);
+
+  const loadOperationsData = useCallback(async () => {
+    try {
+      const [aRes, iRes, rRes] = await Promise.all([
+        fetch("/api/alerts"),
+        fetch("/api/incidents"),
+        fetch("/api/resources"),
+      ]);
+      if (aRes.ok) setAlerts((await aRes.json()).alerts || []);
+      if (iRes.ok) setIncidents((await iRes.json()).incidents || []);
+      if (rRes.ok) setResources((await rRes.json()).resources || []);
+    } catch {
+      // ignore transient startup poll error
+    }
+  }, []);
+
   const loadBootstrap = useCallback(async () => {
     try {
       const [hRes, infoRes] = await Promise.all([
         fetch("/api/health"),
-        fetch("/api/model-info"),
+        fetch("/api/model-info", { headers: authHeaders() }),
       ]);
       const hData = await hRes.json();
       setHealth(hData);
@@ -77,7 +162,9 @@ export default function App() {
         setModelInfo(infoData);
         setSamples(infoData.samples || []);
         setPresets(infoData.presets || []);
-        setFeedbackHistory(infoData.feedback_history || []);
+        if (infoData.feedback_history) {
+          setFeedbackHistory(infoData.feedback_history);
+        }
         if ((infoData.samples || []).length > 0) {
           setSelectedSample((prev) => prev || infoData.samples[0].name);
         }
@@ -85,11 +172,16 @@ export default function App() {
     } catch (err) {
       setHealth({ ok: false, ml_ready: false, error: err.message });
     }
-  }, []);
+  }, [authHeaders]);
+
+  useEffect(() => {
+    loginRole("admin");
+  }, [loginRole]);
 
   useEffect(() => {
     loadBootstrap();
-  }, [loadBootstrap]);
+    loadOperationsData();
+  }, [loadBootstrap, loadOperationsData]);
 
   const runPrediction = useCallback(async () => {
     setPredicting(true);
@@ -102,11 +194,15 @@ export default function App() {
         form.append("slope_deg", String(slopeDeg));
         form.append("sat_pct", String(satPct));
         form.append("image", uploadedFile);
-        res = await fetch("/api/predict", { method: "POST", body: form });
+        res = await fetch("/api/predict", {
+          method: "POST",
+          headers: authHeaders(),
+          body: form,
+        });
       } else {
         res = await fetch("/api/predict", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: authHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             rain_mm: rainMm,
             slope_deg: slopeDeg,
@@ -123,9 +219,8 @@ export default function App() {
     } finally {
       setPredicting(false);
     }
-  }, [rainMm, slopeDeg, satPct, selectedSample, uploadedFile]);
+  }, [rainMm, slopeDeg, satPct, selectedSample, uploadedFile, authHeaders]);
 
-  // Debounced auto-prediction whenever inputs change
   useEffect(() => {
     const timer = setTimeout(() => {
       runPrediction();
@@ -163,7 +258,7 @@ export default function App() {
     try {
       const res = await fetch("/api/feedback", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           rain_mm: rainMm,
           slope_deg: slopeDeg,
@@ -183,14 +278,106 @@ export default function App() {
     }
   };
 
+  // Operations actions
+  const handleCreateAlert = async (payload) => {
+    const res = await fetch("/api/alerts", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to create alert");
+    setAlerts(data.alerts || []);
+  };
+
+  const handleDeleteAlert = async (id) => {
+    const res = await fetch(`/api/alerts/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    const data = await res.json();
+    if (res.ok) setAlerts(data.alerts || []);
+  };
+
+  const handleSubmitIncident = async (payload) => {
+    const res = await fetch("/api/incidents", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to submit report");
+    setIncidents(data.incidents || []);
+    return data.incident;
+  };
+
+  const handleUpdateIncident = async (id, patch) => {
+    const res = await fetch(`/api/incidents/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(patch),
+    });
+    const data = await res.json();
+    if (res.ok) setIncidents(data.incidents || []);
+  };
+
+  const handleCreateResource = async (payload) => {
+    const res = await fetch("/api/resources", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (res.ok) setResources(data.resources || []);
+  };
+
+  const handleToggleResource = async (id, available) => {
+    const res = await fetch(`/api/resources/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ available }),
+    });
+    const data = await res.json();
+    if (res.ok) setResources(data.resources || []);
+  };
+
+  const handleExportCsv = async () => {
+    const res = await fetch("/api/feedback/export", { headers: authHeaders() });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "live_feedback_log.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const risk = prediction?.fused_risk ?? 0;
   const riskLevel = prediction?.risk_level ?? "LOW";
   const visual = prediction?.visual;
   const isTriModal = prediction?.mode === "tri_modal";
+  const currentRoleMeta = ROLE_META[role];
+  const openIncidentsCount = incidents.filter((i) => i.status !== "RESOLVED").length;
+
+  // Tabs available per role
+  const roleTabs =
+    role === "admin"
+      ? [
+          { id: "dashboard", label: "Risk & AI Command", icon: Activity },
+          { id: "operations", label: `Operations & Dispatch (${openIncidentsCount})`, icon: Radio },
+          { id: "architecture", label: "Models & Replay Buffer", icon: Cpu },
+        ]
+      : role === "ngo_rescue"
+      ? [
+          { id: "operations", label: `Rescue & Relief Ops (${openIncidentsCount})`, icon: HeartHandshake },
+          { id: "dashboard", label: "Field Terrain Assessment", icon: Activity },
+        ]
+      : [{ id: "people", label: "Community Safety Portal", icon: Users }];
 
   return (
     <div>
-      {/* Top Navigation & Status Bar */}
+      {/* Top Navigation & Role Switcher Bar */}
       <header className="topbar">
         <div className="brand">
           <div className="brand-icon">
@@ -199,16 +386,36 @@ export default function App() {
           <div>
             <div className="brand-title">
               TerraGuard AI
-              <span className="badge badge-cyan">NE India Geohazard</span>
+              <span className={`badge ${currentRoleMeta.badgeClass}`}>
+                {currentRoleMeta.label}
+              </span>
             </div>
             <div className="brand-sub">
-              Tri-Modal Landslide Early Warning &amp; Explainable Risk Dashboard
+              Role-Based Landslide Early Warning, Rescue &amp; Community Safety System
             </div>
           </div>
         </div>
 
         <div className="topbar-right">
-          {activeTab === "dashboard" && (
+          {/* 3-Role Switcher */}
+          <div className="role-switcher" role="group" aria-label="Select Role">
+            {Object.values(ROLE_META).map((r) => {
+              const Icon = r.icon;
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  className={`role-pill ${role === r.id ? `active-${r.id}` : ""}`}
+                  onClick={() => loginRole(r.id)}
+                >
+                  <Icon size={13} />
+                  {r.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {activeTab === "dashboard" && role !== "people" && (
             <button
               type="button"
               className="btn btn-secondary mobile-controls-toggle"
@@ -222,20 +429,19 @@ export default function App() {
           )}
 
           <div className="nav-tabs">
-            <button
-              type="button"
-              className={`nav-tab ${activeTab === "dashboard" ? "active" : ""}`}
-              onClick={() => setActiveTab("dashboard")}
-            >
-              <Activity size={14} /> Risk Command Center
-            </button>
-            <button
-              type="button"
-              className={`nav-tab ${activeTab === "architecture" ? "active" : ""}`}
-              onClick={() => setActiveTab("architecture")}
-            >
-              <Cpu size={14} /> Models &amp; Replay Buffer
-            </button>
+            {roleTabs.map((t) => {
+              const Icon = t.icon;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  className={`nav-tab ${activeTab === t.id ? "active" : ""}`}
+                  onClick={() => setActiveTab(t.id)}
+                >
+                  <Icon size={14} /> {t.label}
+                </button>
+              );
+            })}
           </div>
 
           <div className="status-pill">
@@ -245,10 +451,10 @@ export default function App() {
               }`}
             />
             {health.ml_ready
-              ? `TF ${health.tf_version} · 3 Keras Models`
+              ? `TF ${health.tf_version} · Ready`
               : health.error
               ? "ML Engine Offline"
-              : "Loading Keras Models..."}
+              : "Loading Models..."}
             {prediction?.inference_ms != null && (
               <span className="mono" style={{ color: "#22d3ee" }}>
                 · {prediction.inference_ms}ms
@@ -258,7 +464,58 @@ export default function App() {
         </div>
       </header>
 
-      {activeTab === "architecture" ? (
+      {/* Active Role Context Strip */}
+      <div className="role-context-banner">
+        <div className="role-context-card">
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <span className={`badge ${currentRoleMeta.badgeClass}`}>
+              ACTIVE ROLE: {currentRoleMeta.fullName.toUpperCase()}
+            </span>
+            <span style={{ color: "var(--text-secondary)" }}>{currentRoleMeta.subtitle}</span>
+          </div>
+          <div className="mono" style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
+            Alerts: {alerts.length} · Open SOS: {openIncidentsCount} · Shelters/Units:{" "}
+            {resources.filter((r) => r.available).length}/{resources.length}
+          </div>
+        </div>
+      </div>
+
+      {/* VIEW 1: PEOPLE / CITIZENS PORTAL */}
+      {role === "people" || activeTab === "people" ? (
+        <main className="shell full animate-in">
+          <PeoplePortal
+            prediction={prediction}
+            presets={presets}
+            selectedPreset={selectedPreset}
+            onSelectPreset={handlePresetSelect}
+            uploadedFile={uploadedFile}
+            uploadedPreview={uploadedPreview}
+            onFileChosen={handleFileChosen}
+            onClearImage={handleClearImage}
+            alerts={alerts}
+            incidents={incidents}
+            resources={resources}
+            onSubmitIncident={handleSubmitIncident}
+          />
+        </main>
+      ) : activeTab === "operations" ? (
+        /* VIEW 2: OPERATIONS & RESCUE BOARD (ADMIN + NGO_RESCUE) */
+        <main className="shell full animate-in">
+          <OperationsBoard
+            role={role}
+            currentRisk={risk}
+            alerts={alerts}
+            incidents={incidents}
+            resources={resources}
+            onCreateAlert={handleCreateAlert}
+            onDeleteAlert={handleDeleteAlert}
+            onUpdateIncident={handleUpdateIncident}
+            onCreateResource={handleCreateResource}
+            onToggleResource={handleToggleResource}
+          />
+        </main>
+      ) : activeTab === "architecture" && role === "admin" ? (
+        /* VIEW 3: KERAS MODEL ARCHITECTURE INSPECTOR (ADMIN ONLY) */
         <main className="shell full animate-in">
           <ModelArchitectureView
             modelInfo={modelInfo}
@@ -266,6 +523,7 @@ export default function App() {
           />
         </main>
       ) : (
+        /* VIEW 4: TRI-MODAL RISK & XAI COMMAND CENTER (ADMIN & FIELD NGO) */
         <main className="shell">
           {/* LEFT CONTROL RAIL */}
           <aside className={`sidebar ${mobileControlsOpen ? "" : "mobile-collapsed"}`}>
@@ -281,7 +539,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Sliders */}
               <div className="slider-group">
                 <div className="slider-label-row">
                   <span className="slider-label">
@@ -368,77 +625,105 @@ export default function App() {
               </button>
             </section>
 
-            {/* 2. Store & Retrain (Continual Learning) */}
-            <section className="panel animate-in delay-1">
-              <div className="panel-header">
-                <div>
-                  <h2 className="panel-title">
-                    <Brain size={16} color="#34d399" />
-                    2. Store &amp; Retrain
-                  </h2>
-                  <p className="panel-subtitle">
-                    Continual learning with replay buffer
-                  </p>
-                </div>
-                <span className="badge badge-emerald mono">
-                  {feedbackHistory.length} logs
-                </span>
-              </div>
-
-              <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)", marginBottom: 8 }}>
-                Ground-Truth Outcome for Current Reading:
-              </div>
-
-              <div className="radio-pair">
-                <button
-                  type="button"
-                  className={`radio-card ${verifiedLabel === 0 ? "selected-safe" : ""}`}
-                  onClick={() => setVerifiedLabel(0)}
-                >
-                  <strong>0 — Safe</strong>
-                  <span>Stable terrain</span>
-                </button>
-                <button
-                  type="button"
-                  className={`radio-card ${verifiedLabel === 1 ? "selected-hazard" : ""}`}
-                  onClick={() => setVerifiedLabel(1)}
-                >
-                  <strong>1 — Landslide</strong>
-                  <span>Confirmed event</span>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ width: "100%" }}
-                onClick={handleRetrain}
-                disabled={retraining}
-              >
-                <Database size={15} />
-                {retraining
-                  ? "Fine-Tuning Tabular NN..."
-                  : "Log Reading & Fine-Tune Model"}
-              </button>
-
-              {retrainResult && (
-                <div className="toast success animate-in">
+            {/* 2. Store & Retrain (Admin Only) vs Field Escalation (NGO Rescue) */}
+            {role === "admin" ? (
+              <section className="panel animate-in delay-1">
+                <div className="panel-header">
                   <div>
-                    <strong>Model fine-tuned</strong> on {retrainResult.total_fit_samples} samples (
-                    {retrainResult.logged_count} live + {retrainResult.replay_samples_mixed} replay) in{" "}
-                    <span className="mono">{retrainResult.duration_ms}ms</span>.
+                    <h2 className="panel-title">
+                      <Brain size={16} color="#34d399" />
+                      2. Store &amp; Retrain (Admin)
+                    </h2>
+                    <p className="panel-subtitle">
+                      Continual learning with replay buffer
+                    </p>
                   </div>
-                  {retrainResult.loss_history?.length > 0 && (
-                    <div className="mono" style={{ fontSize: "0.72rem", marginTop: 4 }}>
-                      Loss: {retrainResult.loss_history[0]} →{" "}
-                      {retrainResult.loss_history[retrainResult.loss_history.length - 1]}
-                    </div>
-                  )}
+                  <span className="badge badge-emerald mono">
+                    {feedbackHistory.length} logs
+                  </span>
                 </div>
-              )}
 
-              {retrainError && <div className="toast error">{retrainError}</div>}
-            </section>
+                <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)", marginBottom: 8 }}>
+                  Ground-Truth Outcome for Current Reading:
+                </div>
+
+                <div className="radio-pair">
+                  <button
+                    type="button"
+                    className={`radio-card ${verifiedLabel === 0 ? "selected-safe" : ""}`}
+                    onClick={() => setVerifiedLabel(0)}
+                  >
+                    <strong>0 — Safe</strong>
+                    <span>Stable terrain</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`radio-card ${verifiedLabel === 1 ? "selected-hazard" : ""}`}
+                    onClick={() => setVerifiedLabel(1)}
+                  >
+                    <strong>1 — Landslide</strong>
+                    <span>Confirmed event</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ width: "100%" }}
+                  onClick={handleRetrain}
+                  disabled={retraining}
+                >
+                  <Database size={15} />
+                  {retraining
+                    ? "Fine-Tuning Tabular NN..."
+                    : "Log Reading & Fine-Tune Model"}
+                </button>
+
+                {retrainResult && (
+                  <div className="toast success animate-in">
+                    <div>
+                      <strong>Model fine-tuned</strong> on {retrainResult.total_fit_samples} samples (
+                      {retrainResult.logged_count} live + {retrainResult.replay_samples_mixed} replay) in{" "}
+                      <span className="mono">{retrainResult.duration_ms}ms</span>.
+                    </div>
+                    {retrainResult.loss_history?.length > 0 && (
+                      <div className="mono" style={{ fontSize: "0.72rem", marginTop: 4 }}>
+                        Loss: {retrainResult.loss_history[0]} →{" "}
+                        {retrainResult.loss_history[retrainResult.loss_history.length - 1]}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {retrainError && <div className="toast error">{retrainError}</div>}
+              </section>
+            ) : (
+              <section className="panel animate-in delay-1">
+                <div className="panel-header">
+                  <div>
+                    <h2 className="panel-title">
+                      <HeartHandshake size={16} color="#fbbf24" />
+                      Field Rescue Escalation
+                    </h2>
+                    <p className="panel-subtitle">
+                      Switch to Rescue &amp; Relief Ops to dispatch squads
+                    </p>
+                  </div>
+                </div>
+                <p style={{ fontSize: "0.78rem", color: "var(--text-secondary)", margin: "0 0 12px" }}>
+                  As an NGO / Rescue Team operator, you can evaluate field drone imagery here and
+                  coordinate live deployments or public advisories in the Operations tab.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ width: "100%" }}
+                  onClick={() => setActiveTab("operations")}
+                >
+                  <Radio size={15} color="#fbbf24" /> Open Rescue Dispatch Board
+                </button>
+              </section>
+            )}
           </aside>
 
           {/* MAIN WORKSPACE */}
@@ -656,7 +941,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Terrain Imagery Selection (Upload or Unseen Demo Tiles) */}
+            {/* Terrain Imagery Selection */}
             <section className="panel animate-in delay-2">
               <div className="panel-header" style={{ flexWrap: "wrap" }}>
                 <div>
@@ -793,7 +1078,7 @@ export default function App() {
               />
             </div>
 
-            {/* Batch Multi-Tile Comparison */}
+            {/* Batch Multi-Tile Comparison (Admin & NGO) */}
             <BatchSweepPanel
               samples={samples}
               rainMm={rainMm}
@@ -813,75 +1098,113 @@ export default function App() {
                 inputs={prediction?.inputs || {}}
               />
 
-              <section className="panel">
-                <div className="panel-header" style={{ flexWrap: "wrap" }}>
-                  <div>
-                    <h3 className="panel-title">
-                      <Layers size={16} color="#34d399" />
-                      Continual Learning Feedback Log
-                    </h3>
-                    <p className="panel-subtitle">
-                      Recent field labels stored in <span className="mono">live_feedback_log.csv</span>
-                    </p>
+              {role === "admin" ? (
+                <section className="panel">
+                  <div className="panel-header" style={{ flexWrap: "wrap" }}>
+                    <div>
+                      <h3 className="panel-title">
+                        <Layers size={16} color="#34d399" />
+                        Continual Learning Feedback Log
+                      </h3>
+                      <p className="panel-subtitle">
+                        Recent field labels stored in{" "}
+                        <span className="mono">live_feedback_log.csv</span>
+                      </p>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                      <span className="badge badge-emerald mono">
+                        {feedbackHistory.length} total
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleExportCsv}
+                        className="btn btn-secondary"
+                        style={{ padding: "5px 9px", fontSize: "0.72rem" }}
+                      >
+                        <Download size={12} /> CSV
+                      </button>
+                    </div>
                   </div>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                    <span className="badge badge-emerald mono">
-                      {feedbackHistory.length} total
-                    </span>
-                    <a
-                      href="/api/feedback/export"
-                      className="btn btn-secondary"
-                      style={{ padding: "5px 9px", fontSize: "0.72rem", textDecoration: "none" }}
-                    >
-                      <Download size={12} /> CSV
-                    </a>
-                  </div>
-                </div>
 
-                <div className="table-wrap" style={{ maxHeight: 230, overflowY: "auto" }}>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>#</th>
-                        <th>Rainfall</th>
-                        <th>Slope</th>
-                        <th>Saturation</th>
-                        <th>Label</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {feedbackHistory
-                        .slice()
-                        .reverse()
-                        .slice(0, 12)
-                        .map((row) => (
-                          <tr key={row.id}>
-                            <td className="mono">{row.id}</td>
-                            <td className="mono">{row.rain_mm} mm</td>
-                            <td className="mono">{row.slope_deg}°</td>
-                            <td className="mono">{row.sat_pct}%</td>
-                            <td>
-                              <span
-                                className={`badge ${
-                                  row.label === 1 ? "badge-red" : "badge-emerald"
-                                }`}
-                              >
-                                {row.label === 1 ? "1 · Landslide" : "0 · Safe"}
-                              </span>
+                  <div className="table-wrap" style={{ maxHeight: 230, overflowY: "auto" }}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>#</th>
+                          <th>Rainfall</th>
+                          <th>Slope</th>
+                          <th>Saturation</th>
+                          <th>Label</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {feedbackHistory
+                          .slice()
+                          .reverse()
+                          .slice(0, 12)
+                          .map((row) => (
+                            <tr key={row.id}>
+                              <td className="mono">{row.id}</td>
+                              <td className="mono">{row.rain_mm} mm</td>
+                              <td className="mono">{row.slope_deg}°</td>
+                              <td className="mono">{row.sat_pct}%</td>
+                              <td>
+                                <span
+                                  className={`badge ${
+                                    row.label === 1 ? "badge-red" : "badge-emerald"
+                                  }`}
+                                >
+                                  {row.label === 1 ? "1 · Landslide" : "0 · Safe"}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        {feedbackHistory.length === 0 && (
+                          <tr>
+                            <td colSpan="5" style={{ textAlign: "center", color: "var(--text-muted)" }}>
+                              No live feedback samples logged yet.
                             </td>
                           </tr>
-                        ))}
-                      {feedbackHistory.length === 0 && (
-                        <tr>
-                          <td colSpan="5" style={{ textAlign: "center", color: "var(--text-muted)" }}>
-                            No live feedback samples logged yet.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              ) : (
+                <section className="panel">
+                  <div className="panel-header">
+                    <div>
+                      <h3 className="panel-title">
+                        <Radio size={16} color="#fbbf24" />
+                        Active Field Alerts
+                      </h3>
+                      <p className="panel-subtitle">
+                        Latest regional warnings for rescue units
+                      </p>
+                    </div>
+                    <span className="badge badge-amber mono">{alerts.length} alerts</span>
+                  </div>
+                  <div className="ops-list" style={{ maxHeight: 230, overflowY: "auto" }}>
+                    {alerts.map((a) => (
+                      <div className="ops-item" key={a.id}>
+                        <div className="ops-item-top">
+                          <strong style={{ fontSize: "0.8rem" }}>{a.sector}</strong>
+                          <span
+                            className={`badge ${
+                              a.severity === "HIGH" ? "badge-red" : "badge-amber"
+                            }`}
+                          >
+                            {a.severity.replace("_", "-")}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: "0.75rem", color: "var(--text-secondary)", marginTop: 4 }}>
+                          {a.message}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
             </div>
           </section>
         </main>

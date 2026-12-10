@@ -3,15 +3,66 @@ const cors = require("cors");
 const multer = require("multer");
 const path = require("path");
 const fs = require("fs");
+const crypto = require("crypto");
 const { spawn } = require("child_process");
 const readline = require("readline");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const DEMO_DIR = path.join(ROOT_DIR, "demo_test_samples");
 const LOG_PATH = path.join(ROOT_DIR, "live_feedback_log.csv");
+const OPS_STORE_PATH = path.join(__dirname, "ops_store.json");
 const CLIENT_DIST = path.join(ROOT_DIR, "client", "dist");
 const PORT = Number(process.env.PORT || 5000);
 const STARTED_AT = Date.now();
+
+const ROLES = {
+  admin: {
+    id: "admin",
+    name: "Command Admin",
+    badge: "ADMIN",
+    title: "Geohazard Command & ML Operations",
+    description:
+      "Full control over tri-modal Keras models, continual-learning retraining, alert broadcasts, and incident triage.",
+    defaultUser: { name: "Dr. A. Sharma (NDMA Command)", org: "State Disaster Control Room" },
+    permissions: [
+      "tri_modal_inference",
+      "batch_sweep",
+      "continual_learning",
+      "model_inspector",
+      "broadcast_alerts",
+      "dispatch_rescue",
+      "manage_resources",
+      "report_incident",
+    ],
+  },
+  ngo_rescue: {
+    id: "ngo_rescue",
+    name: "NGOs & Rescue Team",
+    badge: "NGO / RESCUE",
+    title: "Field Rescue & Relief Operations",
+    description:
+      "Coordinate emergency deployments, verify terrain anomalies, update SOS incident statuses, and manage shelter resources.",
+    defaultUser: { name: "NE Rapid Relief Corps", org: "NDRF / Himalayan Aid NGO" },
+    permissions: [
+      "tri_modal_inference",
+      "batch_sweep",
+      "broadcast_alerts",
+      "dispatch_rescue",
+      "manage_resources",
+      "report_incident",
+    ],
+  },
+  people: {
+    id: "people",
+    name: "People / Citizens",
+    badge: "PUBLIC",
+    title: "Community Safety & Early Warning",
+    description:
+      "Check local landslide safety status, view official alerts and shelters, and submit emergency SOS or slope crack reports.",
+    defaultUser: { name: "Local Resident", org: "North-East Community Portal" },
+    permissions: ["tri_modal_inference", "report_incident", "view_alerts", "view_resources"],
+  },
+};
 
 const PRESETS = [
   {
@@ -55,6 +106,143 @@ const PRESETS = [
     description: "Multi-day monsoon saturation with acute slope instability.",
   },
 ];
+
+const DEFAULT_OPS_STORE = {
+  alerts: [
+    {
+      id: "ALT-101",
+      sector: "NH-10 Corridor · Gangtok–Rangpo",
+      severity: "HIGH",
+      risk_score: 0.84,
+      message: "Heavy monsoon cloudburst & elevated autoencoder terrain anomaly detected. Avoid valley road travel.",
+      issued_by: "Command Admin",
+      issued_role: "admin",
+      created_at: "2026-12-10T13:20:00.000Z",
+    },
+    {
+      id: "ALT-102",
+      sector: "Cherrapunji Escarpment · East Khasi Hills",
+      severity: "MODERATE_HIGH",
+      risk_score: 0.52,
+      message: "Soil saturation above 65%. Field NGOs advised to keep drainage teams on standby.",
+      issued_by: "NE Rapid Relief Corps",
+      issued_role: "ngo_rescue",
+      created_at: "2026-12-10T14:05:00.000Z",
+    },
+  ],
+  incidents: [
+    {
+      id: "INC-201",
+      title: "Surface tension cracks near hillside retaining wall",
+      location: "Mawlynnong Feeder Road, Meghalaya",
+      reporter_name: "R. Khongwir",
+      reporter_role: "people",
+      severity: "HIGH",
+      people_affected: 18,
+      status: "DISPATCHED",
+      assigned_team: "Alpha Rescue Squad (NE Relief NGO)",
+      notes: "2-meter crack widening after morning rain.",
+      created_at: "2026-12-10T13:45:00.000Z",
+      updated_at: "2026-12-10T14:10:00.000Z",
+    },
+    {
+      id: "INC-202",
+      title: "Mudflow debris partially blocking culvert",
+      location: "Tawang Approach Km 14, Arunachal Pradesh",
+      reporter_name: "L. Dorjee",
+      reporter_role: "people",
+      severity: "MODERATE_HIGH",
+      people_affected: 6,
+      status: "OPEN",
+      assigned_team: "Unassigned",
+      notes: "Traffic moving single-lane; needs earthmover clearance.",
+      created_at: "2026-12-10T14:30:00.000Z",
+      updated_at: "2026-12-10T14:30:00.000Z",
+    },
+  ],
+  resources: [
+    {
+      id: "RES-301",
+      org: "Himalayan Rapid Aid NGO",
+      type: "Rescue Squad",
+      location: "Gangtok Sector Hub",
+      capacity: "24 personnel · 2 JCBs · Drone unit",
+      available: true,
+      contact: "+91-1070-2211",
+      updated_at: "2026-12-10T12:00:00.000Z",
+    },
+    {
+      id: "RES-302",
+      org: "Khasi Hills Community Shelter",
+      type: "Emergency Shelter",
+      location: "Sohra High School Relief Camp",
+      capacity: "140 / 200 beds open · Food & First Aid",
+      available: true,
+      contact: "+91-1077-4490",
+      updated_at: "2026-12-10T12:30:00.000Z",
+    },
+    {
+      id: "RES-303",
+      org: "North-East MedRelief Trust",
+      type: "Medical & Evacuation",
+      location: "Kohima Ridge Base",
+      capacity: "4 Ambulances · Trauma & Oxygen kits",
+      available: true,
+      contact: "+91-108-8820",
+      updated_at: "2026-12-10T13:00:00.000Z",
+    },
+  ],
+};
+
+function readOpsStore() {
+  if (!fs.existsSync(OPS_STORE_PATH)) {
+    fs.writeFileSync(OPS_STORE_PATH, JSON.stringify(DEFAULT_OPS_STORE, null, 2));
+    return JSON.parse(JSON.stringify(DEFAULT_OPS_STORE));
+  }
+  try {
+    return JSON.parse(fs.readFileSync(OPS_STORE_PATH, "utf8"));
+  } catch {
+    return JSON.parse(JSON.stringify(DEFAULT_OPS_STORE));
+  }
+}
+
+function writeOpsStore(store) {
+  fs.writeFileSync(OPS_STORE_PATH, JSON.stringify(store, null, 2));
+}
+
+// In-memory session tokens mapped to roles
+const sessions = new Map();
+
+function extractRole(req) {
+  const auth = req.headers.authorization || "";
+  if (auth.startsWith("Bearer ")) {
+    const token = auth.slice(7).trim();
+    const sess = sessions.get(token);
+    if (sess && ROLES[sess.role]) {
+      return sess.role;
+    }
+  }
+  const headerRole = String(req.headers["x-user-role"] || "").toLowerCase();
+  if (ROLES[headerRole]) {
+    return headerRole;
+  }
+  return "admin";
+}
+
+function requireRole(...allowed) {
+  return (req, res, next) => {
+    const role = extractRole(req);
+    if (!allowed.includes(role)) {
+      return res.status(403).json({
+        error: `Access denied for role '${role}'. Required: ${allowed.join(" or ")}.`,
+        role,
+        required: allowed,
+      });
+    }
+    req.userRole = role;
+    return next();
+  };
+}
 
 function resolvePythonExecutable() {
   const candidates = [
@@ -225,23 +413,60 @@ function validateTelemetry(body = {}) {
   return { rain_mm, slope_deg, sat_pct };
 }
 
+// --- API Directory & Auth/Roles ---
 app.get("/api", (_req, res) => {
   res.json({
-    service: "TerraGuard-Landslide Node.js API",
-    version: "1.0.0",
+    service: "TerraGuard-Landslide Role-Based Node.js API",
+    version: "2.0.0",
+    roles: Object.keys(ROLES),
     endpoints: [
+      { method: "GET", path: "/api/roles", description: "Role definitions and permissions matrix" },
+      { method: "POST", path: "/api/auth/login", description: "Issue role session token" },
       { method: "GET", path: "/api/health", description: "Server & ML worker readiness check" },
-      { method: "GET", path: "/api/model-info", description: "Full Keras model metadata, samples, presets, and feedback log" },
-      { method: "GET", path: "/api/models", description: "Pre-installed Keras model layer architectures and parameter counts" },
+      { method: "GET", path: "/api/model-info", description: "Keras metadata, samples, presets, feedback log" },
+      { method: "GET", path: "/api/models", description: "[ADMIN] Keras model layer architectures" },
       { method: "GET", path: "/api/presets", description: "Environmental telemetry scenario templates" },
       { method: "GET", path: "/api/samples", description: "List built-in unseen terrain sample tiles" },
-      { method: "GET", path: "/api/samples/:name", description: "Fetch a specific built-in sample tile image" },
-      { method: "POST", path: "/api/predict", description: "Run tri-modal or tabular-only landslide risk inference + XAI maps" },
-      { method: "POST", path: "/api/predict/batch", description: "Evaluate multiple scenarios or sample tiles in one batch" },
-      { method: "GET", path: "/api/feedback", description: "Read continual-learning ground-truth log and replay buffer stats" },
-      { method: "POST", path: "/api/feedback", description: "Log verified reading and fine-tune tabular_model.keras" },
-      { method: "GET", path: "/api/feedback/export", description: "Download live_feedback_log.csv" },
+      { method: "GET", path: "/api/samples/:name", description: "Serve a built-in sample tile image" },
+      { method: "POST", path: "/api/predict", description: "Run tri-modal or tabular-only landslide risk inference" },
+      { method: "POST", path: "/api/predict/batch", description: "[ADMIN/NGO] Batch evaluate scenarios or tiles" },
+      { method: "GET", path: "/api/feedback", description: "Read continual-learning ground-truth log" },
+      { method: "POST", path: "/api/feedback", description: "[ADMIN] Log verified reading & fine-tune tabular model" },
+      { method: "GET", path: "/api/feedback/export", description: "[ADMIN] Download live_feedback_log.csv" },
+      { method: "GET", path: "/api/alerts", description: "List official hazard alerts" },
+      { method: "POST", path: "/api/alerts", description: "[ADMIN/NGO] Broadcast hazard alert" },
+      { method: "DELETE", path: "/api/alerts/:id", description: "[ADMIN] Dismiss an alert" },
+      { method: "GET", path: "/api/incidents", description: "List SOS & slope hazard reports" },
+      { method: "POST", path: "/api/incidents", description: "Submit SOS / terrain hazard report" },
+      { method: "PATCH", path: "/api/incidents/:id", description: "[ADMIN/NGO] Dispatch team or update incident status" },
+      { method: "GET", path: "/api/resources", description: "List NGO rescue squads, shelters & helplines" },
+      { method: "POST", path: "/api/resources", description: "[ADMIN/NGO] Register rescue unit or shelter resource" },
+      { method: "PATCH", path: "/api/resources/:id", description: "[ADMIN/NGO] Toggle resource availability/capacity" },
     ],
+  });
+});
+
+app.get("/api/roles", (_req, res) => {
+  res.json({ roles: Object.values(ROLES) });
+});
+
+app.post("/api/auth/login", (req, res) => {
+  const roleId = String(req.body?.role || "").toLowerCase();
+  const roleDef = ROLES[roleId];
+  if (!roleDef) {
+    return res.status(400).json({ error: "Invalid role. Choose admin, ngo_rescue, or people." });
+  }
+  const token = crypto.randomBytes(20).toString("hex");
+  const user = {
+    name: req.body?.name?.trim() || roleDef.defaultUser.name,
+    org: req.body?.org?.trim() || roleDef.defaultUser.org,
+  };
+  sessions.set(token, { role: roleId, user, created_at: Date.now() });
+  return res.json({
+    token,
+    role: roleId,
+    roleInfo: roleDef,
+    user,
   });
 });
 
@@ -279,7 +504,7 @@ app.get("/api/samples/:name", (req, res) => {
   return res.sendFile(target);
 });
 
-app.get("/api/models", async (_req, res) => {
+app.get("/api/models", requireRole("admin"), async (_req, res) => {
   try {
     const info = await mlWorker.call("info");
     res.json({
@@ -293,12 +518,23 @@ app.get("/api/models", async (_req, res) => {
   }
 });
 
-app.get("/api/model-info", async (_req, res) => {
+app.get("/api/model-info", async (req, res) => {
   try {
+    const role = extractRole(req);
     const info = await mlWorker.call("info");
-    res.json({ ...info, samples: listDemoSamples(), presets: PRESETS });
+    if (role !== "admin") {
+      return res.json({
+        status: info.status,
+        tf_version: info.tf_version,
+        load_time_ms: info.load_time_ms,
+        feedback_count: info.feedback_count,
+        samples: listDemoSamples(),
+        presets: PRESETS,
+      });
+    }
+    return res.json({ ...info, samples: listDemoSamples(), presets: PRESETS });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: err.message });
   }
 });
 
@@ -326,7 +562,7 @@ app.post("/api/predict", upload.single("image"), async (req, res) => {
   }
 });
 
-app.post("/api/predict/batch", async (req, res) => {
+app.post("/api/predict/batch", requireRole("admin", "ngo_rescue"), async (req, res) => {
   try {
     const items = req.body?.items;
     if (!Array.isArray(items) || items.length === 0) {
@@ -359,14 +595,14 @@ app.get("/api/feedback", async (_req, res) => {
   }
 });
 
-app.get("/api/feedback/export", (_req, res) => {
+app.get("/api/feedback/export", requireRole("admin"), (_req, res) => {
   if (!fs.existsSync(LOG_PATH)) {
     return res.status(404).json({ error: "Feedback log file does not exist yet" });
   }
   return res.download(LOG_PATH, "live_feedback_log.csv");
 });
 
-app.post("/api/feedback", async (req, res) => {
+app.post("/api/feedback", requireRole("admin"), async (req, res) => {
   try {
     const telemetry = validateTelemetry(req.body);
     if (telemetry.error) {
@@ -385,6 +621,169 @@ app.post("/api/feedback", async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// --- Role-Based Operations Endpoints (Alerts, Incidents/SOS, NGO Resources) ---
+app.get("/api/alerts", (_req, res) => {
+  const store = readOpsStore();
+  res.json({ alerts: store.alerts || [] });
+});
+
+app.post("/api/alerts", requireRole("admin", "ngo_rescue"), (req, res) => {
+  const sector = String(req.body?.sector || "").trim();
+  const message = String(req.body?.message || "").trim();
+  const severity = String(req.body?.severity || "HIGH").toUpperCase();
+  const risk_score = Number(req.body?.risk_score ?? 0.75);
+
+  if (!sector || !message) {
+    return res.status(400).json({ error: "sector and message are required" });
+  }
+  if (!["LOW", "MODERATE_HIGH", "HIGH"].includes(severity)) {
+    return res.status(400).json({ error: "severity must be LOW, MODERATE_HIGH, or HIGH" });
+  }
+
+  const store = readOpsStore();
+  const alert = {
+    id: `ALT-${Math.floor(100 + Math.random() * 900)}`,
+    sector,
+    severity,
+    risk_score: Number.isFinite(risk_score) ? Number(risk_score.toFixed(3)) : 0.75,
+    message,
+    issued_by: req.body?.issued_by || ROLES[req.userRole].defaultUser.name,
+    issued_role: req.userRole,
+    created_at: new Date().toISOString(),
+  };
+  store.alerts.unshift(alert);
+  writeOpsStore(store);
+  return res.status(201).json({ alert, alerts: store.alerts });
+});
+
+app.delete("/api/alerts/:id", requireRole("admin"), (req, res) => {
+  const store = readOpsStore();
+  const before = store.alerts.length;
+  store.alerts = store.alerts.filter((a) => a.id !== req.params.id);
+  if (store.alerts.length === before) {
+    return res.status(404).json({ error: "Alert not found" });
+  }
+  writeOpsStore(store);
+  return res.json({ deleted: req.params.id, alerts: store.alerts });
+});
+
+app.get("/api/incidents", (_req, res) => {
+  const store = readOpsStore();
+  res.json({ incidents: store.incidents || [] });
+});
+
+app.post("/api/incidents", (req, res) => {
+  const role = extractRole(req);
+  const title = String(req.body?.title || "").trim();
+  const location = String(req.body?.location || "").trim();
+  const severity = String(req.body?.severity || "HIGH").toUpperCase();
+  const people_affected = Math.max(0, Number(req.body?.people_affected ?? 0) || 0);
+  const notes = String(req.body?.notes || "").trim();
+  const reporter_name = String(req.body?.reporter_name || ROLES[role].defaultUser.name).trim();
+
+  if (!title || !location) {
+    return res.status(400).json({ error: "title and location are required" });
+  }
+  if (!["LOW", "MODERATE_HIGH", "HIGH"].includes(severity)) {
+    return res.status(400).json({ error: "severity must be LOW, MODERATE_HIGH, or HIGH" });
+  }
+
+  const now = new Date().toISOString();
+  const store = readOpsStore();
+  const incident = {
+    id: `INC-${Math.floor(200 + Math.random() * 799)}`,
+    title,
+    location,
+    reporter_name,
+    reporter_role: role,
+    severity,
+    people_affected,
+    status: "OPEN",
+    assigned_team: "Unassigned",
+    notes,
+    created_at: now,
+    updated_at: now,
+  };
+  store.incidents.unshift(incident);
+  writeOpsStore(store);
+  return res.status(201).json({ incident, incidents: store.incidents });
+});
+
+app.patch("/api/incidents/:id", requireRole("admin", "ngo_rescue"), (req, res) => {
+  const store = readOpsStore();
+  const idx = store.incidents.findIndex((i) => i.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ error: "Incident not found" });
+  }
+
+  const validStatuses = ["OPEN", "DISPATCHED", "ON_SITE", "EVACUATING", "RESOLVED"];
+  if (req.body?.status && !validStatuses.includes(String(req.body.status).toUpperCase())) {
+    return res.status(400).json({ error: `Invalid status. Allowed: ${validStatuses.join(", ")}` });
+  }
+
+  const existing = store.incidents[idx];
+  store.incidents[idx] = {
+    ...existing,
+    status: req.body?.status ? String(req.body.status).toUpperCase() : existing.status,
+    assigned_team:
+      req.body?.assigned_team !== undefined ? String(req.body.assigned_team) : existing.assigned_team,
+    notes: req.body?.notes !== undefined ? String(req.body.notes) : existing.notes,
+    updated_at: new Date().toISOString(),
+  };
+  writeOpsStore(store);
+  return res.json({ incident: store.incidents[idx], incidents: store.incidents });
+});
+
+app.get("/api/resources", (_req, res) => {
+  const store = readOpsStore();
+  res.json({ resources: store.resources || [] });
+});
+
+app.post("/api/resources", requireRole("admin", "ngo_rescue"), (req, res) => {
+  const org = String(req.body?.org || "").trim();
+  const type = String(req.body?.type || "Rescue Squad").trim();
+  const location = String(req.body?.location || "").trim();
+  const capacity = String(req.body?.capacity || "").trim();
+  const contact = String(req.body?.contact || "").trim();
+
+  if (!org || !location || !capacity) {
+    return res.status(400).json({ error: "org, location, and capacity are required" });
+  }
+
+  const store = readOpsStore();
+  const resource = {
+    id: `RES-${Math.floor(300 + Math.random() * 699)}`,
+    org,
+    type,
+    location,
+    capacity,
+    available: req.body?.available !== false,
+    contact: contact || "+91-1070-0000",
+    updated_at: new Date().toISOString(),
+  };
+  store.resources.unshift(resource);
+  writeOpsStore(store);
+  return res.status(201).json({ resource, resources: store.resources });
+});
+
+app.patch("/api/resources/:id", requireRole("admin", "ngo_rescue"), (req, res) => {
+  const store = readOpsStore();
+  const idx = store.resources.findIndex((r) => r.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ error: "Resource not found" });
+  }
+  const existing = store.resources[idx];
+  store.resources[idx] = {
+    ...existing,
+    available:
+      typeof req.body?.available === "boolean" ? req.body.available : !existing.available,
+    capacity: req.body?.capacity !== undefined ? String(req.body.capacity) : existing.capacity,
+    updated_at: new Date().toISOString(),
+  };
+  writeOpsStore(store);
+  return res.json({ resource: store.resources[idx], resources: store.resources });
 });
 
 // Return JSON 404 for unknown /api routes

@@ -27,3 +27,4 @@ Thumbs.db
 node_modules/
 client/node_modules/
 client/dist/
+server/ops_store.json
