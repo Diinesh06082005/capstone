@@ -165,6 +165,6 @@ TerraGuard-Landslide is an experimental academic project. Its predictions are in
 
 ## 👨‍💻 Contributor
 
-**[Rajnarayanan28](https://github.com/Rajnarayanan28)**
+**[Rajnarayanan28](https://github.com/Rajnarayanan28)**  
 
 Streamlit application, base model integration, and continual-learning pipeline.
