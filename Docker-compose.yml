@@ -1,0 +1,72 @@
+
+# services:
+
+#   backend:
+#     build:
+#       context: .
+#       dockerfile: Dockerfile
+
+#     container_name: terraguard-backend
+
+#     ports:
+#       - "5000:5000"
+
+#     restart: unless-stopped
+
+#     environment:
+#       PORT: 5000
+#       PYTHONUNBUFFERED: 1
+#       TF_CPP_MIN_LOG_LEVEL: 3
+
+#     volumes:
+#       - ./tabular_model.keras:/app/tabular_model.keras
+#       - ./live_feedback_log.csv:/app/live_feedback_log.csv
+#       - ./replay_buffer.npz:/app/replay_buffer.npz
+
+#   frontend:
+#     build:
+#       context: ./client
+#       dockerfile: Dockerfile
+
+#     container_name: terraguard-frontend
+
+#     ports:
+#       - "5173:5173"
+
+#     depends_on:
+#       - backend
+
+#     restart: unless-stopped
+
+
+
+services:
+  backend:
+    image: vaibhavvelumuri/terraguard-backend:v2
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: terraguard-backend
+    ports:
+      - "5000:5000"
+    restart: unless-stopped
+    environment:
+      PORT: 5000
+      PYTHONUNBUFFERED: 1
+      TF_CPP_MIN_LOG_LEVEL: 3
+    volumes:
+      - ./tabular_model.keras:/app/tabular_model.keras
+      - ./live_feedback_log.csv:/app/live_feedback_log.csv
+      - ./replay_buffer.npz:/app/replay_buffer.npz
+
+  frontend:
+    image: vaibhavvelumuri/terraguard-frontend:v2
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    container_name: terraguard-frontend
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+    restart: unless-stopped
