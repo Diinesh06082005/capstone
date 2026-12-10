@@ -22,3 +22,8 @@ __pycache__/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Node.js & React build
+node_modules/
+client/node_modules/
+client/dist/
