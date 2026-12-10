@@ -163,7 +163,7 @@ The project focuses on the North-Eastern region of India, an area where landslid
 
 TerraGuard-Landslide is an experimental academic project. Its predictions are intended for research and demonstration purposes and should not be considered official disaster warnings or a replacement for professional geological assessments.
 
-## 👨‍💻 Contributor
+## 👨‍💻 Contributor.   
 
 **[Rajnarayanan28](https://github.com/Rajnarayanan28)**  
 
